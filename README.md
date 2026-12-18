@@ -29,13 +29,15 @@ npm.cmd ci
 npm.cmd run dev
 ```
 
-Use the local URL printed by Vite. The source index.html needs the dev server. The generated Ropatu.html works directly.
+Use the local URL printed by Vite. The source game.html needs the dev server. The root index.html is generated. The generated Ropatu.html works directly.
 
 ```powershell
 npm.cmd test
 npm.cmd run build
 npm.cmd run preview -- --host 127.0.0.1 --port 4173
 ```
+
+For production, run npm run release before committing and include the generated root index.html, assets, maps, icons and third-party notices. The current Pages deployment publishes the repository root.
 
 The build produces the static website in dist/ for hosting at the site root and a standalone Ropatu.html alongside the source. To smoke-test with installed Chrome, run `node tests/play.mjs` against the preview or `node tests/play.mjs offline` for the standalone build. The smoke test checks hits, all three tools, a pane, a desk collapse, lighting, reset, target switching, help and mute. The simulation tests run the real Three.js object transforms and Rapier engine without WebGL. They cover the entire room, support collapse, breaking lights, fracture area and replay. It saves screenshots in .check/.
 

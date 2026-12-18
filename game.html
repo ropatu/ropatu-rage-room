@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+ <meta charset="UTF-8">
+ <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+ <meta name="theme-color" content="#0b0d0f">
+ <title>Ropatu — Midnight Office</title>
+ <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cpath fill='%23ff632f' d='M1 38L12 2h8L9 38zm11 0L23 2h8L20 38zm11 0L34 2h6L30 38z'/%3E%3C/svg%3E">
+</head>
+<body>
+<main>
+ <canvas id="game" tabindex="0" aria-label="Midnight Office, a 3D rage room. Click a target to smash it or use the target arrows and Space."></canvas>
+ <div class="shade"></div><div id="flash"></div>
+ <header>
+ <div class="brand"><svg viewBox="0 0 50 44" aria-hidden="true"><path fill="currentColor" stroke="none" d="M0 42 14 2h9L9 42zm13 0L27 2h9L22 42zm13 0L40 2h9L35 42z"/></svg>ROPATU</div>
+ <div class="room"><span>ROOM 01</span> <b id="roomName">GOLDEN HOUR</b></div>
+ <div class="score"><strong id="counter">000</strong><div><span>SMASHES</span><span id="remaining"></span></div></div>
+ <nav><button id="time" aria-label="Switch between sunset and midnight" title="Switch lighting (G)" aria-pressed="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/></svg></button>
+ <button id="sound" title="Sound (M)" aria-label="Toggle sound" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3z"/><path class="waves" d="M16 8q3 4 0 8m3-11q5 7 0 14"/><path class="mute" d="m16 9 6 6m0-6-6 6"/></svg></button>
+ <button id="help" aria-label="How to play" title="How to play (H)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4.3 2.7q-1.3.6-1.3 2M12 17h.01"/></svg></button>
+ <button id="full" aria-label="Fullscreen" title="Fullscreen (F)"><svg viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg></button>
+ </nav>
+ </header>
+ <div id="aim" aria-hidden="true"><i></i></div>
+ <div id="impact" aria-hidden="true"></div>
+ <div id="notice" role="status"></div>
+ <footer>
+ <div class="tools" role="group" aria-label="Select tool">
+  <button data-tool="bat" aria-pressed="true"><kbd>1</kbd><img alt="" src="/bat.svg">Bat</button>
+  <button data-tool="crowbar" aria-pressed="false"><kbd>2</kbd><img alt="" src="/crowbar.svg">Crowbar</button>
+  <button data-tool="sledge" aria-pressed="false"><kbd>3</kbd><img alt="" src="/sledge.svg">Sledge</button>
+ </div>
+ <div class="target">
+  <button id="prev" aria-label="Previous target"><svg viewBox="0 0 24 24"><path d="m14 5-7 7 7 7"/></svg></button>
+  <div><span>TARGET</span><b id="targetName">CRT monitor</b><div id="hp"></div></div>
+  <button id="next" aria-label="Next target"><svg viewBox="0 0 24 24"><path d="m10 5 7 7-7 7"/></svg></button>
+ </div>
+ <div class="actions">
+  <button id="smash"><svg viewBox="0 0 32 32" aria-hidden="true"><path fill="currentColor" stroke="none" d="M1 19l9-5-6-11 11 7 6-10-1 12 11-3-8 8 8 8-12-3-3 10-3-10-11 5 7-8z"/></svg><b>Smash</b><kbd>Space</kbd></button>
+  <button id="reset"><svg viewBox="0 0 24 24"><path d="M3.5 10a8.5 8.5 0 1 1 1.2 7M3 4v6h6"/></svg>Reset room <kbd>R</kbd></button>
+ </div>
+ </footer>
+ <div id="loading"><b>ROPATU</b><progress max="1"></progress><span>LOADING OFFICE</span></div>
+ <dialog id="guide">
+  <span>ROPATU &nbsp; / &nbsp; ROOM 01</span><h1>How to play</h1>
+  <p>Break the furniture, windows, lights and clutter. Knock out supports to bring down everything resting on them. Click or tap an object to hit it, or select a target below and press Smash.</p>
+  <dl>
+   <dt>Look around</dt><dd>Drag</dd><dt>Move</dt><dd>W A S D</dd>
+   <dt>Change target</dt><dd>← &nbsp; →</dd><dt>Choose a tool</dt><dd>1 &nbsp; 2 &nbsp; 3</dd>
+   <dt>Smash</dt><dd>Space / Enter</dd><dt>Sunset / midnight</dt><dd>G</dd><dt>Reset room</dt><dd>R</dd>
+  </dl>
+  <p>The bat swings fastest. The crowbar hits twice as hard. The sledge does triple damage.</p>
+  <button id="close">Back to room</button>
+ </dialog>
+</main>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>

@@ -1,191 +1,250 @@
-import * as THREE from 'three';
-import { TARGETS, TOOLS } from './game.js';
+import './ui.css'
+import {bake,illuminate,puddles} from './lighting.js'
+import {film} from './film.js'
+import * as T from 'three'
+import {HDRLoader} from 'three/addons/loaders/HDRLoader.js'
+import {v,manager,range} from './art.js'
+import {room} from './room.js'
+import {ready,Simulation} from './physics.js'
+import {tools} from './tools.js'
+import {Audio} from './sound.js'
 
-const canvas = document.querySelector('#game');
-const dialog = document.querySelector('#intro');
-const start = document.querySelector('#start');
-const score = document.querySelector('#score');
-const status = document.querySelector('#game-status');
-const lowEnd = navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4;
-const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: !lowEnd, powerPreference: 'low-power', alpha: false });
-renderer.setPixelRatio(Math.min(devicePixelRatio || 1, lowEnd ? 1 : 1.5));
-renderer.shadowMap.enabled = !lowEnd;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.1;
+const $=id=>document.getElementById(id), canvas=$('game')
+const reduce=matchMedia('(prefers-reduced-motion:reduce)').matches
+const scene=new T.Scene(),camera=new T.PerspectiveCamera(52,1,.029,42)
+const weaponScene=new T.Scene(),weaponCam=new T.PerspectiveCamera(52,1,.02,4)
+const renderer=new T.WebGLRenderer({canvas,antialias:true,powerPreference:'high-performance'})
+renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.09
+renderer.shadowMap.enabled=true;renderer.shadowMap.autoUpdate=false;renderer.shadowMap.type=T.PCFSoftShadowMap
+renderer.autoClear=false
+scene.background=new T.Color(0x273244)
+scene.fog=new T.FogExp2(0x37404a,.042)
+let yaw=0,pitch=0,turn=null,shake=0
+function resize(){
+ const ratio=innerWidth/innerHeight
+ camera.aspect=weaponCam.aspect=ratio
+ camera.fov=ratio<1?Math.min(86,52/ratio**.76):52
+ for(const c of [camera,weaponCam])c.updateProjectionMatrix()
+ renderer.setPixelRatio(Math.min(devicePixelRatio,2,Math.sqrt(3200000/(innerWidth*innerHeight))))
+ renderer.setSize(innerWidth,innerHeight,false)
+}
+resize();window.addEventListener('resize',resize)
 
-const scene = new THREE.Scene();
-scene.background = new THREE.Color('#10151c');
-scene.fog = new THREE.Fog('#10151c', 12, 26);
-const camera = new THREE.PerspectiveCamera(43, 1, .1, 60);
-camera.position.set(0, 4.1, 10.8);
-camera.lookAt(0, 1.5, 0);
-scene.add(new THREE.HemisphereLight('#d8e2f4', '#34251d', 2.1));
-const key = new THREE.DirectionalLight('#ffe3b0', 3.2); key.position.set(-4, 8, 5); key.castShadow = !lowEnd; scene.add(key);
-const fill = new THREE.PointLight('#6b9aca', 32, 12); fill.position.set(4, 4, -3); scene.add(fill);
-const warm = new THREE.PointLight('#ff9c4a', 18, 9); warm.position.set(-5, 3, -2); scene.add(warm);
-
-const mat = (color, roughness = .75, metalness = 0) => new THREE.MeshStandardMaterial({ color, roughness, metalness });
-const wallMat = mat('#30313a'), floorMat = mat('#29282c'), metal = mat('#68717b', .42, .72);
-const room = new THREE.Group(); scene.add(room);
-function box(parent, size, position, material, opts = {}) {
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(...size), material);
-  mesh.position.set(...position); mesh.castShadow = opts.castShadow ?? true; mesh.receiveShadow = true;
-  parent.add(mesh); return mesh;
+const audio=Audio()
+const assets=new Promise(resolve=>manager.onLoad=resolve)
+manager.onProgress=(_,n,total)=>document.querySelector('progress').value=n/total
+manager.onError=url=>console.error('Missing texture',url)
+const env=new HDRLoader(manager).load('/maps/office.hdr')
+env.mapping=T.EquirectangularReflectionMapping
+scene.environment=weaponScene.environment=env
+scene.environmentIntensity=.29;weaponScene.environmentIntensity=.49
+weaponScene.add(weaponCam,new T.HemisphereLight(0xfff3dd,0x555a63,1.03))
+const key=new T.DirectionalLight(0xffd399,2.27),rim=new T.DirectionalLight(0x84d3ff,3)
+key.position.set(-1,1,.3);rim.position.set(-1,.56,-1.3);weaponScene.add(key,rim)
+const stage=room(scene)
+let day=true
+const draw=film(renderer,camera,stage.sun)
+const wet=puddles(scene)
+bake(stage,day)
+const hand=tools(weaponCam),ray=new T.Raycaster()
+const position=v(),velocity=v(),keys=new Set()
+let list,sim,selected,score,tool='bat',swing=null,noticeTime=0,elapsed=0
+const guide=$('guide')
+function update(){
+ $('remaining').textContent=list.filter(t=>t.hp).length+' left'
+ $('counter').textContent=String(score).padStart(3,'0')
+ $('targetName').textContent=selected?.name??'Room cleared'
+ $('hp').replaceChildren()
+ for(let i=0;i<(selected?.maxHp??0);i++){
+   let bar=document.createElement('i')
+   if(i<selected.hp)bar.className='on'
+   $('hp').append(bar)
+ }
+ $('hp').setAttribute('aria-label',selected?selected.hp+' of '+selected.maxHp+' durability':'No targets left')
+ $('smash').querySelector('b').textContent=selected?'Smash':'Replay'
 }
-box(room, [14, .18, 12], [0, -.12, -1], floorMat);
-box(room, [14, 6, .2], [0, 2.8, -6.8], wallMat);
-box(room, [.2, 6, 12], [-7, 2.8, -1], mat('#272a32'));
-box(room, [.2, 6, 12], [7, 2.8, -1], mat('#272a32'));
-// Concrete wall panels, seams, base trim, ceiling rails, and a warm practical light give the room real depth.
-for (let x = -6; x <= 6; x += 2) {
-  box(room, [.035, 5.5, .035], [x, 2.7, -6.66], mat('#48454a'), { castShadow: false });
-  box(room, [1.65, .04, .04], [x + 1, 1.55, -6.62], mat('#66594c'), { castShadow: false });
+function notice(text,duration=1.2){$('notice').textContent=text;noticeTime=duration}
+function choose(t,focus=true){
+ selected=t
+ if(focus&&t){
+   const d=t.aim.clone().sub(position)
+   const to=Math.atan2(-d.x,-d.z)
+   turn={y:yaw+Math.atan2(Math.sin(to-yaw),Math.cos(to-yaw)),p:Math.atan2(d.y,Math.hypot(d.x,d.z))}
+ }
+ update()
 }
-box(room, [13.8, .12, .16], [0, .08, -6.5], mat('#604c3e'));
-box(room, [12, .08, .14], [0, 5.3, -5.9], mat('#5e626d'));
-box(room, [3.5, .14, .6], [-2.6, 5.12, -5.75], mat('#f1bd68', .3), { castShadow: false });
-const lamp = new THREE.PointLight('#ffc66f', 28, 7); lamp.position.set(-2.6, 4.7, -4.3); room.add(lamp);
-// Floor tile joints and drains.
-for (let x = -6; x <= 6; x += 2) box(room, [.025, .012, 11], [x, -.02, -1], mat('#3b393d'), { castShadow: false });
-for (let z = -6; z <= 4; z += 2) box(room, [13.8, .012, .025], [0, -.018, z], mat('#3b393d'), { castShadow: false });
-
-const targets = new Map();
-function addTarget(id, label, position, build) {
-  const group = new THREE.Group(); group.position.set(...position); group.userData.targetId = id; group.userData.label = label;
-  build(group); scene.add(group); targets.set(id, { group, label, hp: TARGETS.find(t => t.id === id).hp, maxHp: TARGETS.find(t => t.id === id).maxHp, broken: false });
+function cycle(dir){
+ const sorted=[...list.filter(t=>!t.minor),...list.filter(t=>t.minor)]
+ const index=sorted.indexOf(selected)
+ for(let i=1;i<=list.length;i++){
+   const t=sorted[(index+dir*i+list.length)%list.length]
+   if(t.hp>0){choose(t);return}
+ }
+ choose(null);notice('Room cleared',2.4)
 }
-const screen = mat('#0b1117', .25, .28), screenGlow = new THREE.MeshStandardMaterial({ color: '#173b47', emissive: '#16b7ca', emissiveIntensity: .65, roughness: .2 });
-addTarget('monitor', 'CRT monitor', [-3.2, 0, -2.1], g => {
-  box(g,[1.65,1.12,.72],[0,1.45,0],mat('#454852',.48,.3));
-  box(g,[1.42,.86,.08],[0,1.48,.4],screen);
-  box(g,[1.28,.72,.04],[0,1.48,.45],screenGlow);
-  box(g,[.3,.25,.26],[0,.76,-.02],metal); box(g,[.85,.1,.7],[0,.65,.03],metal);
-  for (let i=0;i<3;i++) box(g,[.04,.04,.025],[.53+i*.09,1.06,.46],mat('#e6a450'));
-});
-addTarget('chair', 'Office chair', [0, 0, -1], g => {
-  const leather = mat('#843d48',.5,.06);
-  box(g,[.92,1.05,.38],[0,1.72,0],leather);
-  box(g,[1.02,.22,.88],[0,1.12,.08],mat('#a24951',.52));
-  box(g,[.14,.62,.14],[0,.66,.1],metal);
-  for (const [x,z] of [[-.42,-.28],[.42,-.28],[-.42,.42],[.42,.42]]) {
-    const leg=box(g,[.52,.09,.09],[x/2,.28,z/2],metal); leg.rotation.y=Math.atan2(z,x);
-    const wheel=new THREE.Mesh(new THREE.CylinderGeometry(.11,.11,.12,12),mat('#15171a',.45)); wheel.rotation.z=Math.PI/2; wheel.position.set(x,.13,z); wheel.castShadow=true; g.add(wheel);
-  }
-  box(g,[.12,.82,.1],[-.58,1.43,.03],metal); box(g,[.12,.82,.1],[.58,1.43,.03],metal);
-});
-addTarget('cabinet', 'Filing cabinet', [3.25, 0, -2], g => {
-  const body=mat('#9b7845',.55,.25); box(g,[1.24,1.95,.85],[0,1.02,0],body);
-  for (let y of [.45,1.03,1.61]) {
-    box(g,[1.1,.52,.035],[0,y,.45],mat('#b89458',.43,.2));
-    box(g,[.22,.055,.07],[0,y+.02,.5],mat('#37383b',.32,.65));
-    box(g,[.38,.025,.03],[0,y-.13,.49],mat('#d2c19a',.65));
-  }
-  box(g,[1.35,.12,.95],[0,.08,0],metal);
-});
-// Add scuffed steel workbench, conduit, hanging cable, and a red emergency sign.
-box(room,[2.4,.12,.9],[0,.7,-5],mat('#51545a',.4,.72));
-for (const x of [-1,1]) box(room,[.12,.7,.12],[x,.34,-5],metal);
-for (const x of [-5.6,5.6]) { const pipe=new THREE.Mesh(new THREE.CylinderGeometry(.045,.045,5.7,10),metal); pipe.position.set(x,2.8,-6.48); pipe.castShadow=true; room.add(pipe); }
-box(room,[.82,.48,.08],[5.6,4.4,-6.45],mat('#7d322c'));
-
-const tool = new THREE.Group(); tool.position.set(1.1, 1.15, 3.5); camera.add(tool); scene.add(camera);
-const handle=box(tool,[.16,.95,.16],[0,-.25,0],mat('#6f4a35'));
-let toolMeshes=[];
-function buildTool(type) {
-  for(const m of toolMeshes){ tool.remove(m); m.geometry.dispose(); }
-  toolMeshes=[];
-  const headMat=mat(type==='bat'?'#95724c':'#65707c',.4,type==='bat'?.2:.75);
-  if(type==='bat') { const b=new THREE.Mesh(new THREE.CylinderGeometry(.085,.16,1.12,12),mat('#976847')); b.rotation.z=-.52; b.position.set(.2,.12,-.2); tool.add(b); toolMeshes.push(b); }
-  else { const h=new THREE.Mesh(new THREE.BoxGeometry(type==='sledge'?.9:.56,.23,.28),headMat); h.position.set(.05,.2,-.1); tool.add(h); toolMeshes.push(h); }
-  handle.visible=type!=='bat'; tool.userData.type=type;
+function reset(){
+ quietTime=0;wasActive=true;$('smash').removeAttribute('aria-busy');list=sim.reset();illuminate(scene);score=0;swing=null;turn=null;shake=0
+ position.set(.41,1.491,innerWidth/innerHeight<.85?4.35:3.36)
+ yaw=Math.atan2(position.x,position.z-.202);pitch=Math.atan2(1.21-position.y,position.z-.202)
+ keys.clear();velocity.set(0,0,0)
+ choose(list[0],false);notice('',0)
 }
-buildTool('bat');
-
-const raycaster=new THREE.Raycaster(); const pointer=new THREE.Vector2();
-let selected='chair', selectedTool='bat', smashes=0, swingUntil=0, debris=[], lastDraw=0;
-const hitMaterial=mat('#f0ba70',.36,.08);
-function selectTarget(id, announce=true) {
-  if(!targets.has(id)) return;
-  selected=id;
-  document.querySelectorAll('[data-target]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.target===id)));
-  const target=targets.get(id);
-  document.querySelector('#target-label').textContent=target.label;
-  if(announce) status.textContent=`${target.label} selected. ${target.hp} hits remaining.`;
+function equip(id){
+ if(swing)return
+ quietTime=0
+ tool=id;hand.select(id)
+ document.querySelectorAll('[data-tool]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.tool===id)))
 }
-function makeDebris(target, power) {
-  const source=target.group; const origin=source.position.clone();
-  const color=target.group.children[0]?.material?.color?.getHex() ?? 0x8a7770;
-  const count=lowEnd?5:9;
-  for(let i=0;i<count;i++) {
-    const size=.09+Math.random()*.19;
-    const mesh=new THREE.Mesh(new THREE.BoxGeometry(size,size*(.5+Math.random()),size*.6),new THREE.MeshStandardMaterial({color,roughness:.65}));
-    mesh.position.copy(origin).add(new THREE.Vector3((Math.random()-.5)*1.1,1+Math.random()*1.2,(Math.random()-.5)*.6));
-    mesh.rotation.set(Math.random()*3,Math.random()*3,Math.random()*3); mesh.castShadow=!lowEnd; scene.add(mesh);
-    debris.push({mesh,velocity:new THREE.Vector3((Math.random()-.5)*power,Math.random()*power*.8+.7,(Math.random()-.5)*power),spin:new THREE.Vector3(Math.random()*8,Math.random()*8,Math.random()*8),life:1.5+Math.random()});
-  }
+function pick(x,y){
+ ray.setFromCamera(new T.Vector2(x/innerWidth*2-1,1-y/innerHeight*2),camera)
+ return sim.pick(ray)
 }
-function smash() {
-  if(dialog.open) return;
-  const target=targets.get(selected); if(!target || target.broken) { status.textContent=`${target?.label ?? 'Target'} is already wrecked. Reset the room to play again.`; return; }
-  const power={bat:1,crowbar:2,sledge:3}[selectedTool]; target.hp=Math.max(0,target.hp-power); smashes++; score.textContent=`SMASHES: ${smashes}`;
-  const mesh=target.group.children[0];
-  if(mesh?.material) {
-    const original=mesh.material; mesh.material=hitMaterial;
-    setTimeout(()=>{ if(mesh.material===hitMaterial) mesh.material=original; },110);
-  }
-  // Damage changes the silhouette/material state of each prop as it wears down.
-  if(selected==='chair') target.group.rotation.z=Math.min(.18,(target.maxHp-target.hp)*.035);
-  if(selected==='cabinet') {
-    const drawer=target.group.children[1]; if(drawer) drawer.position.z=.45+(target.maxHp-target.hp)*.07;
-  }
-  if(selected==='monitor' && target.hp<target.maxHp) {
-    const glow=target.group.children[2]; if(glow?.material) glow.material.emissiveIntensity=Math.min(1.4,.65+(target.maxHp-target.hp)*.18);
-  }
-  makeDebris(target,.6+power*.36); swingUntil=performance.now()+220;
-  if(target.hp===0) { target.broken=true; target.group.visible=false; status.textContent=`${target.label} smashed to pieces. Choose another target.`; }
-  else status.textContent=`${target.label} hit. ${target.hp} hits remaining.`;
-  render(performance.now());
+function attack(hit){
+ if(swing||guide.open)return
+ if(!selected&&!hit){reset();return}
+ audio.start()
+ if(hit)choose(hit.t,false)
+ const dir=selected.aim.clone().sub(position).normalize()
+ ray.camera=camera;ray.set(position,dir)
+ const center=selected.root&&ray.intersectObject(selected.root,true).find(a=>a.object.isMesh&&!a.object.material.transparent)
+ const point=hit?.point||center?.point||selected.aim.clone()
+ if(!hit)choose(selected)
+ else if(!reduce){const d=point.clone().sub(position);const angle=Math.atan2(-d.x,-d.z);turn={y:yaw+Math.atan2(Math.sin(angle-yaw),Math.cos(angle-yaw)),p:Math.atan2(d.y,Math.hypot(d.x,d.z))}}
+ swing={normal:hit?.normal||selected.normal||(center&&center.face.normal.clone().applyNormalMatrix(new T.Matrix3().getNormalMatrix(center.object.matrixWorld))),object:hit?.object||center?.object,time:0,duration:{bat:.41,crowbar:.5,sledge:.66}[tool],target:selected,point,dir:point.clone().sub(position).normalize()}
+ $('smash').setAttribute('aria-busy','true');audio.swing()
 }
-function reset() {
-  for(const d of debris){scene.remove(d.mesh);d.mesh.geometry.dispose();d.mesh.material.dispose();} debris=[];
-  for(const [id,t] of targets){t.hp=t.maxHp;t.broken=false;t.group.visible=true;t.group.rotation.set(0,0,0);}
-  smashes=0;score.textContent='SMASHES: 0';selectTarget('chair',false);status.textContent='Room reset. Choose a target and smash.';render(performance.now());
+function impact(){
+ const {target,point,dir}=swing
+ if(!target.hp)return
+ sim.smash(target,tool,point,dir,swing.normal,swing.object);score++
+ shake=reduce?0:tool==='sledge'?.048:.028
+ if(!reduce){
+  $('flash').animate([{opacity:.56},{opacity:0}],170)
+  const pos=point.clone().project(camera)
+  $('impact').style.left=(pos.x+1)*50+'%';$('impact').style.top=(1-pos.y)*50+'%'
+  $('impact').animate([{opacity:.95},{opacity:0}],205)
+ }
+ if(!target.hp){
+   if(!target.surface&&!target.debris)notice(target.name+' destroyed',.71)
+   if(selected===target){const next=pick(innerWidth/2,innerHeight/2);if(next&&!next.t.surface&&!next.t.debris&&next.t.hp)choose(next.t,false);else cycle(1);turn=null}
+ }
+ update()
 }
-function render(now=performance.now()) {
-  const elapsed=lastDraw?Math.min((now-lastDraw)/1000,.05):0; lastDraw=now;
-  for(const d of debris){d.velocity.y-=5.8*elapsed;d.mesh.position.addScaledVector(d.velocity,elapsed);d.mesh.rotation.x+=d.spin.x*elapsed;d.mesh.rotation.y+=d.spin.y*elapsed;d.life-=elapsed; if(d.mesh.position.y<.12){d.mesh.position.y=.12;d.velocity.y*=-.28;d.velocity.x*=.78;d.velocity.z*=.78;}}
-  debris=debris.filter(d=>{if(d.life>0)return true;scene.remove(d.mesh);d.mesh.geometry.dispose();d.mesh.material.dispose();return false;});
-  if(swingUntil>now && !reducedMotion.matches) { const p=1-(swingUntil-now)/220; tool.rotation.x=-Math.sin(p*Math.PI)*.9; tool.rotation.z=Math.sin(p*Math.PI)*.65; }
-  else { tool.rotation.set(0,0,0); swingUntil=0; }
-  renderer.render(scene,camera);
-  if((debris.length || swingUntil) && !reducedMotion.matches) requestAnimationFrame(render);
+function controls(){
+ let drag=null
+ canvas.onpointerdown=e=>{
+   if(e.button!==0)return
+   audio.start();canvas.setPointerCapture(e.pointerId)
+   drag={x:e.clientX,y:e.clientY,id:e.pointerId,yaw,pitch,moved:false}
+ }
+ canvas.onpointermove=e=>{
+   if(drag?.id!==e.pointerId)return
+   const x=e.clientX-drag.x,y=e.clientY-drag.y
+   if(Math.hypot(x,y)>5)drag.moved=true
+   if(!drag.moved)return
+   quietTime=0;turn=null;yaw=drag.yaw+x*2.3/innerHeight
+   pitch=T.MathUtils.clamp(drag.pitch+y*2/innerHeight,-1.25,1.14)
+   const hit=pick(innerWidth/2,innerHeight/2)
+   if(hit&&hit.t!==selected)choose(hit.t,false)
+ }
+ canvas.onpointerup=e=>{
+   if(drag?.id!==e.pointerId)return
+   if(!drag.moved){
+    let hit=pick(e.clientX,e.clientY)
+    if(hit)attack(hit)
+    else if(!selected)reset()
+    else notice('Aim inside the room')
+   }
+   drag=null
+ }
+ canvas.onpointercancel=()=>drag=null
+ for(const b of document.querySelectorAll('[data-tool]'))b.onclick=()=>equip(b.dataset.tool)
+ $('smash').onclick=()=>attack()
+ $('prev').onclick=()=>cycle(-1);$('next').onclick=()=>cycle(1)
+ $('reset').onclick=()=>{reset();notice('Room reset')}
+ $('sound').onclick=()=>$('sound').setAttribute('aria-pressed',String(audio.toggle()))
+ $('time').onclick=()=>{
+   day=!day;stage.setTime(day);bake(stage,day);quietTime=0;wasActive=true
+   $('time').setAttribute('aria-pressed',String(day))
+   $('roomName').textContent=day?'GOLDEN HOUR':'MIDNIGHT OFFICE'
+   notice(day?'Golden hour':'Midnight',.75)
+ }
+ $('help').onclick=()=>{keys.clear();guide.showModal()}
+ $('close').onclick=()=>guide.close()
+ $('full').onclick=async()=>{
+   try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen()}
+   catch{notice('Fullscreen unavailable')}
+ }
+ window.addEventListener('keydown',e=>{
+   if(guide.open||e.metaKey||e.altKey||e.ctrlKey)return
+   let k=e.key.toLowerCase()
+   if(['w','a','s','d'].includes(k)){keys.add(k);return}
+   if(k===' '||k==='enter'){
+     if(e.target.closest('button:focus-visible')&&e.key==='Enter')return
+     e.preventDefault();if(!e.repeat)attack();return
+   }
+   if(e.repeat)return
+   if(['1','2','3'].includes(k))equip(['bat','crowbar','sledge'][Number(k)-1])
+   const id={arrowleft:'prev',arrowright:'next',r:'reset',g:'time',m:'sound',h:'help',f:'full','?':'help'}[k]
+   if(id){e.preventDefault();$(id).click()}
+ })
+ window.addEventListener('keyup',e=>keys.delete(e.key.toLowerCase()))
+ window.onblur=()=>{keys.clear();drag=null}
 }
-function resize() {
-  const r=canvas.getBoundingClientRect(); if(!r.width||!r.height)return;
-  renderer.setSize(r.width,r.height,false); camera.aspect=r.width/r.height; camera.updateProjectionMatrix(); render();
+function move(dt){
+ if(turn){
+   const alpha=reduce?1:1-Math.exp(-dt*(swing?24:11))
+   yaw+=(turn.y-yaw)*alpha;pitch+=(turn.p-pitch)*alpha
+   if(Math.abs(turn.y-yaw)+Math.abs(turn.p-pitch)<.001)turn=null
+ }
+ const direction=v(Number(keys.has('d'))-Number(keys.has('a')),0,Number(keys.has('s'))-Number(keys.has('w')))
+ direction.normalize().multiplyScalar(2.28).applyAxisAngle(v(0,1,0),yaw)
+ velocity.lerp(direction,1-Math.exp(-dt*11))
+ const blocks=list.filter(t=>t.hp&&t.bounds&&!t.motion).map(t=>t.bounds)
+ const free=(x,z)=>!blocks.some(([l,r,b,f])=>x>l&&x<r&&z>b&&z<f)
+ let x=T.MathUtils.clamp(position.x+velocity.x*dt,-3.35,3.35),z=T.MathUtils.clamp(position.z+velocity.z*dt,-1.05,5.04)
+ if(free(x,position.z))position.x=x
+ if(free(position.x,z))position.z=z
+ const bob=reduce?0:Math.sin(elapsed*10)*velocity.length()*.008
+ camera.position.copy(position);camera.position.y+=bob
+ camera.rotation.set(pitch+range(-shake,shake),yaw+range(-shake,shake),shake*.54,'YXZ')
+ camera.updateMatrixWorld()
+ shake*=Math.exp(-dt*15)
 }
-function pick(event) {
-  const r=canvas.getBoundingClientRect(); pointer.set((event.clientX-r.left)/r.width*2-1,-((event.clientY-r.top)/r.height)*2+1); raycaster.setFromCamera(pointer,camera);
-  const hits=raycaster.intersectObjects([...targets.values()].filter(t=>!t.broken).map(t=>t.group),true);
-  if(hits.length){let o=hits[0].object;while(o&&!o.userData.targetId)o=o.parent; if(o)selectTarget(o.userData.targetId);}
+let last=0,wasActive=true,quietTime=0,lastRender=0
+function frame(now){
+ const dt=Math.min(.15,(now-last)/1000||.016)
+ last=now
+ if(!guide.open){
+   elapsed+=dt
+   if(noticeTime>0&&(noticeTime-=dt)<=0)$('notice').textContent=''
+   move(dt)
+   if(swing){
+    swing.time+=dt
+    if(!swing.hit&&swing.time>=swing.duration*.47){swing.hit=true;impact()}
+    if(swing.time>=swing.duration){swing=null;$('smash').removeAttribute('aria-busy')}
+   }
+   const active=sim.active()
+   if(active||wasActive){
+     if(sim.advance(dt)){
+       if(!selected?.hp&&selected){cycle(1);turn=null}
+       illuminate(scene);update()
+     }
+   }
+   renderer.shadowMap.needsUpdate=active||wasActive||swing!==null||score===0&&quietTime===0
+   wasActive=active
+   if(active||swing||turn||keys.size||velocity.lengthSq()>.00001||shake>.0001)quietTime=0
+   else quietTime+=dt
+   hand.pose(dt,elapsed,swing&&!reduce?swing.time/swing.duration:null,reduce)
+   if(quietTime<.4||now-lastRender>=1000/24){
+     draw(scene)
+     renderer.clearDepth();renderer.render(weaponScene,weaponCam)
+     lastRender=now
+   }
+ }
+ requestAnimationFrame(frame)
 }
-canvas.addEventListener('pointerdown',e=>{canvas.focus();pick(e);smash();});
-document.querySelectorAll('[data-target]').forEach(b=>b.addEventListener('click',()=>selectTarget(b.dataset.target)));
-document.querySelectorAll('[data-tool]').forEach(b=>b.addEventListener('click',()=>{selectedTool=b.dataset.tool;buildTool(selectedTool);document.querySelectorAll('[data-tool]').forEach(x=>{x.classList.toggle('active',x===b);x.setAttribute('aria-pressed',String(x===b));});document.querySelector('#tool-label').textContent=`TOOL: ${TOOLS[selectedTool].label}`;status.textContent=`${TOOLS[selectedTool].label} selected.`;render();}));
-document.querySelector('#smash').addEventListener('click',smash);
-document.querySelector('#reset').addEventListener('click',reset);
-document.querySelector('#help-button').addEventListener('click',()=>{dialog.showModal();start.focus();});
-function closeHelp(){dialog.close();canvas.focus();}
-start.addEventListener('click',closeHelp);
-document.querySelector('#skip-link').addEventListener('click',e=>{e.preventDefault();closeHelp();history.replaceState(null,'','#game');});
-document.addEventListener('keydown',e=>{
- if(dialog.open||e.altKey||e.ctrlKey||e.metaKey)return;
- if(['ArrowLeft','ArrowRight',' ','Enter'].includes(e.key))e.preventDefault();
- if(e.key==='ArrowLeft'||e.key==='ArrowRight'){const ids=[...targets.keys()],i=ids.indexOf(selected),step=e.key==='ArrowRight'?1:-1;selectTarget(ids[(i+step+ids.length)%ids.length]);}
- if(e.key===' '||e.key==='Enter')smash(); if(e.key.toLowerCase()==='r')reset(); if(/^[1-3]$/.test(e.key))document.querySelector(`[data-tool="${['bat','crowbar','sledge'][Number(e.key)-1]}"]`).click();
-});
-const observer=new ResizeObserver(resize);observer.observe(canvas);reducedMotion.addEventListener('change',()=>render());resize();
-requestAnimationFrame(()=>{dialog.showModal();start.focus();});
+Promise.all([ready,assets]).then(()=>{
+ sim=Simulation(scene,audio,stage);reset();controls()
+ hand.pose(1,0,null,true);frame(performance.now());$('loading').remove()
+}).catch(err=>{console.error(err);$('loading').textContent='Unable to load the room. Reload to try again.'})
